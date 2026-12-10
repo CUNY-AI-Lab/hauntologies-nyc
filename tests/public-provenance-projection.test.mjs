@@ -13,7 +13,7 @@ test('public provenance retains reference and image metadata without private not
  try{
   execFileSync(process.execPath,['scripts/prepare-public-catalog.mjs',temporary],{cwd:root,stdio:'pipe'});
   const full=read(path.join(root,'public')),published=read(temporary);
-  assert.equal(published.length,209);assert.equal(published.flatMap(r=>r.sources||[]).length,643);assert.equal(published.filter(r=>r.image).length,5);
+  assert.equal(published.length,209);assert.equal(published.flatMap(r=>r.sources||[]).length,644);assert.equal(published.filter(r=>r.image).length,5);
   const sourceKeys=new Set(['url','title','citation','repository','locator','source_date_original','accessed_on','rights_status','rights_statement','public_use','credit','license']);
   const imageKeys=new Set(['url','sourceUrl','creator','credit','license','licenseUrl','caption','alt']);
   for(let i=0;i<full.length;i++){
