@@ -6,6 +6,7 @@ import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 
 const sha = 'a'.repeat(40);
+const uploadedId = '22222222-2222-4222-8222-222222222222';
 const assets=['app.js','inventory.js','contributions.js','place-history.js','account.js','account-state.js','record-editor.js','edits.js','map-plot.js','contribution-preview.js','style.css','contribution-form.css','registration-policy.js'];
 const releaseScript = path.resolve('scripts/ci-release.sh');
 const checkScript = path.resolve('scripts/check-code-only-release.mjs');
@@ -25,11 +26,17 @@ const fake = String.raw`#!/usr/bin/env node
 const fs = require('fs'), path = require('path');
 const name = path.basename(process.argv[1]), args = process.argv.slice(2), sha = process.env.EXPECTED_MAIN_SHA;
 const state = process.env.CI_MOCK_STATE;
+const beforeId = '11111111-1111-4111-8111-111111111111';
+const uploadedId = process.env.CI_MOCK_UPLOAD_ID;
+const otherId = '33333333-3333-4333-8333-333333333333';
 fs.appendFileSync(process.env.CI_MOCK_LOG, name+' '+args.join(' ')+'\n');
 if (name === 'gh') {
   const file=process.env.CI_MOCK_GH_COUNT, count=(fs.existsSync(file)?Number(fs.readFileSync(file,'utf8')):0)+1;
   fs.writeFileSync(file,String(count));
-  console.log(process.env.CI_MOCK_MAIN_CHANGED || (process.env.CI_MOCK_MAIN_CHANGES_ON_CALL && count>=Number(process.env.CI_MOCK_MAIN_CHANGES_ON_CALL)) ? 'b'.repeat(40) : sha);
+  const afterUpload = fs.existsSync(state + '.uploaded');
+  const changedDuringUpload = afterUpload && process.env.CI_MOCK_MAIN_CHANGED_AFTER_UPLOAD;
+  const changedAfterActivation = fs.existsSync(state) && process.env.CI_MOCK_MAIN_CHANGED_AFTER_ACTIVATION;
+  console.log(changedDuringUpload || changedAfterActivation || process.env.CI_MOCK_MAIN_CHANGED || (process.env.CI_MOCK_MAIN_CHANGES_ON_CALL && count>=Number(process.env.CI_MOCK_MAIN_CHANGES_ON_CALL)) ? 'b'.repeat(40) : sha);
 }
 else if (name === 'git') {
   if (args[0] === 'rev-parse') {
@@ -48,30 +55,60 @@ else if (name === 'git') {
 } else if (name === 'sleep') process.exit(0);
 else if (name === 'curl') {
   const url = args.find(x => x.startsWith('https://')) || '', output = args.indexOf('-o');
-  if (url.endsWith('/api/access-status')) console.log(JSON.stringify({enabled:true,account_mode:'map',dashboard_enabled:false}));
+  if (url === 'https://api.cloudflare.com/client/v4/accounts/452c33847cf5cb1e46f391fca32fd1b5/workers/scripts/hauntologies-nyc/subdomain') {
+    const data = JSON.stringify({success:true, result:{enabled:!process.env.CI_MOCK_DISABLED_SUBDOMAIN, previews_enabled:!!process.env.CI_MOCK_PREVIEW_ROUTES}});
+    if (output >= 0) fs.writeFileSync(args[output + 1], data);
+    else process.stdout.write(data);
+  } else if (url.endsWith('/api/access-status')) console.log(JSON.stringify({enabled:true,account_mode:'map',dashboard_enabled:false}));
   else if (url.endsWith('/api/contributor-roster')) { fs.writeFileSync(args[output+1], '{}'); process.stdout.write(process.env.CI_MOCK_ROSTER_OPEN?'200':'401'); }
   else if (url.endsWith('/')) { if(process.env.CI_MOCK_HTML_CHANGED)fs.writeFileSync(args[output+1],'wrong');else fs.copyFileSync(path.join('web','index.html'),args[output+1]); }
   else { const asset = path.basename(url); if(process.env.CI_MOCK_ASSET_CHANGED||process.env.CI_MOCK_BAD_ASSET===asset)fs.writeFileSync(args[output+1],'wrong');else fs.copyFileSync(path.join('dist','client',asset), args[output+1]); }
 } else if (name === 'wrangler') {
-  if (args[0] === 'deploy') { fs.writeFileSync(state, 'deployed'); if(process.env.CI_MOCK_DEPLOY_ERROR)process.exit(1); console.log('synthetic deploy'); }
-  else if (args[0] === 'deployments') {
+  if (args[0] === 'versions' && args[1] === 'upload') {
+    fs.writeFileSync(state + '.uploaded', uploadedId);
+    const receipt = {type:'version-upload', version:1, worker_name:'hauntologies-nyc', version_id:uploadedId};
+    const output = process.env.WRANGLER_OUTPUT_FILE_PATH;
+    if (!args.includes('--keep-vars') || args[args.indexOf('--tag') + 1] !== sha || !output) process.exit(91);
+    if (process.env.CI_MOCK_UPLOAD_ERROR) process.exit(1);
+    switch(process.env.CI_MOCK_RECEIPT) {
+      case 'missing': break;
+      case 'invalid-json': fs.writeFileSync(output, '{bad'); break;
+      case 'duplicate': fs.writeFileSync(output, [receipt,receipt].map(x => JSON.stringify(x)).join('\n')+'\n'); break;
+      case 'wrong-worker': fs.writeFileSync(output, JSON.stringify({...receipt,worker_name:'another-worker'})+'\n'); break;
+      case 'wrong-id': fs.writeFileSync(output, JSON.stringify({...receipt,version_id:'bogus'})+'\n'); break;
+      default: fs.writeFileSync(output, JSON.stringify(receipt)+'\n');
+    }
+  } else if (args[0] === 'versions' && args[1] === 'deploy') {
+    if (args[2] !== uploadedId+'@100' || !args.includes('--yes') || !args.includes('--config') || !fs.existsSync(state + '.uploaded')) process.exit(91);
+    const config = JSON.parse(fs.readFileSync(args[args.indexOf('--config')+1], 'utf8'));
+    if (config.name !== 'hauntologies-nyc' || config.account_id !== '452c33847cf5cb1e46f391fca32fd1b5' || Object.keys(config).length !== 2) process.exit(91);
+    fs.writeFileSync(state, uploadedId);
+    if (process.env.CI_MOCK_DEPLOY_ERROR) process.exit(1);
+  } else if (args[0] === 'deployments' && args[1] === 'status') {
     const changed = process.env.CI_MOCK_DEPLOYMENT_MOVED && fs.existsSync(state + '.read');
+    const movedDuringUpload = process.env.CI_MOCK_DEPLOYMENT_MOVED_AFTER_UPLOAD && fs.existsSync(state + '.uploaded');
     fs.writeFileSync(state + '.read', '');
-    console.log(JSON.stringify({versions:[{version_id:fs.existsSync(state)?'after':changed?'intervening':'before',percentage:100}]}));
-  }
-  else if (args[0] === 'versions') {
-    const after=args[2]==='after';
+    let versionId = changed || movedDuringUpload ? otherId : beforeId;
+    if (fs.existsSync(state)) versionId = process.env.CI_MOCK_STALE_SAME_TAG ? otherId : uploadedId;
+    console.log(JSON.stringify({versions:[{version_id:versionId,percentage:100}]}));
+  } else if (args[0] === 'versions' && args[1] === 'view') {
+    if (![beforeId,uploadedId,otherId].includes(args[2])) process.exit(91);
+    const isCandidate = args[2] === uploadedId;
+    if (isCandidate && !fs.existsSync(state + '.uploaded')) process.exit(91);
+    const after = isCandidate && fs.existsSync(state);
     const vars={CAIL_ENABLED:'false',MAP_ACCOUNTS_ENABLED:'true',REGISTRATION_ELIGIBILITY_ENABLED:'true',CONTRIBUTIONS_OPEN_REVIEW:'true'};
-    if(after && process.env.CI_MOCK_CHANGED_VAR)vars.MAP_ACCOUNTS_ENABLED='false';
+    if((after && process.env.CI_MOCK_CHANGED_VAR) || (isCandidate && process.env.CI_MOCK_BAD_CANDIDATE_VAR))vars.MAP_ACCOUNTS_ENABLED='false';
     if(process.env.CI_MOCK_UNKNOWN_VARIABLE)vars.SURPRISE='unreviewed';
     const bindings=[{type:'d1',name:'DB',database_id:process.env.CI_MOCK_WRONG_DB?'wrong':'df7f1e92-e339-4e25-ac30-989dd68d8dfc'},
       {type:'service',name:'ACCOUNT_MAIL',service:'cail-tools-admission',entrypoint:'AdmissionHauntologiesAccountMail',environment:'production'},
       ...['CONTRIBUTIONS_ADMIN_IDS','CONTRIBUTIONS_REVIEWER_IDS','MAP_AUTH_SECRET','REGISTRATION_GUEST_CODE'].map(name=>({type:'secret_text',name})),
       ...Object.entries(vars).map(([name,text])=>({type:'plain_text',name,text}))];
-    if(after&&process.env.CI_MOCK_REMOVED_SECRET)bindings.splice(bindings.findIndex(x=>x.name==='MAP_AUTH_SECRET'),1);
+    if((after && process.env.CI_MOCK_REMOVED_SECRET) || (isCandidate && process.env.CI_MOCK_CANDIDATE_REMOVED_SECRET))bindings.splice(bindings.findIndex(x=>x.name==='MAP_AUTH_SECRET'),1);
     if(process.env.CI_MOCK_UNKNOWN_SECRET)bindings.push({type:'secret_text',name:'SURPRISE_SECRET'});
     if(process.env.CI_MOCK_UNKNOWN_BINDING)bindings.push({type:'kv_namespace',name:'SURPRISE',namespace_id:'other'});
-    console.log(JSON.stringify({annotations:{'workers/tag':(!after && !process.env.CI_MOCK_ALREADY_SERVING) || process.env.CI_MOCK_WRONG_TAG ? '1234567' : sha},resources:{bindings}}));
+    let tag = args[2] === beforeId && !process.env.CI_MOCK_ALREADY_SERVING ? '1234567' : sha;
+    if ((after && process.env.CI_MOCK_WRONG_TAG) || (isCandidate && process.env.CI_MOCK_BAD_CANDIDATE_TAG)) tag = '1234567';
+    console.log(JSON.stringify({id:args[2],annotations:{'workers/tag':tag},resources:{bindings}}));
   } else process.exit(91); // A D1 call is never part of this release.
 } else process.exit(2);
 `;
@@ -85,7 +122,7 @@ function fixture() {
   writeFileSync(path.join(dir,'web/index.html'),'Synthetic map HTML');
   const config=path.join(dir,'dist/server/wrangler.live.json');writeFileSync(config,JSON.stringify(expectedConfig()));
   const state=path.join(dir,'deployed'),summary=path.join(dir,'summary'),log=path.join(dir,'calls');
-  const env={...process.env,PATH:`${path.join(dir,'bin')}:${process.env.PATH}`,GITHUB_REF:'refs/heads/main',GITHUB_SHA:sha,EXPECTED_MAIN_SHA:sha,GH_TOKEN:'synthetic',CLOUDFLARE_API_TOKEN:'synthetic-token',RUNNER_TEMP:dir,GITHUB_STEP_SUMMARY:summary,CI_MOCK_STATE:state,CI_MOCK_LOG:log,CI_MOCK_GH_COUNT:path.join(dir,'gh-count')};
+  const env={...process.env,PATH:`${path.join(dir,'bin')}:${process.env.PATH}`,GITHUB_REF:'refs/heads/main',GITHUB_SHA:sha,EXPECTED_MAIN_SHA:sha,GH_TOKEN:'synthetic',CLOUDFLARE_API_TOKEN:'synthetic-token',RUNNER_TEMP:dir,GITHUB_STEP_SUMMARY:summary,CI_MOCK_STATE:state,CI_MOCK_UPLOAD_ID:uploadedId,CI_MOCK_LOG:log,CI_MOCK_GH_COUNT:path.join(dir,'gh-count')};
   return {dir,config,state,summary,log,run:overrides=>spawnSync('bash',[releaseScript],{cwd:dir,encoding:'utf8',env:{...env,...overrides}}),cleanup:()=>rmSync(dir,{recursive:true,force:true})};
 }
 
@@ -103,9 +140,16 @@ test('code-only release checks versions, bindings, variables and assets without 
     const r=f.run({});assert.equal(r.status,0,r.stderr);
     const calls=readFileSync(f.log,'utf8'),summary=readFileSync(f.summary,'utf8');
     assert.match(calls,/git diff --quiet .* -- drizzle :\(glob\)\*\*\/migrations\/\*\*/);
-    assert.match(calls,/wrangler deploy .*--keep-vars/);assert.doesNotMatch(calls,/wrangler d1 /);
+    const operations = calls.split('\n');
+    const upload = operations.findIndex(line => line.startsWith('wrangler versions upload '));
+    const review = operations.findIndex(line => line.startsWith('wrangler versions view '+uploadedId+' '));
+    const activate = operations.findIndex(line => line.startsWith('wrangler versions deploy '+uploadedId+'@100 '));
+    assert.ok(upload >= 0 && upload < review && review < activate, calls);
+    assert.ok(operations.slice(review + 1, activate).some(line => line.startsWith('wrangler deployments status ')));
+    assert.ok(operations.slice(review + 1, activate).some(line => line.startsWith('gh api ')));
+    assert.match(calls,/wrangler versions upload .*--keep-vars/);assert.doesNotMatch(calls,/wrangler (?:deploy|d1) /);
     assert.match(summary,/No D1 schema, table counts, or Time Travel bookmark were checked/);
-    assert.match(summary,/Serving Worker version: `after`/);assert.doesNotMatch(summary,/synthetic-token|original/);
+    assert.ok(summary.includes('Serving Worker version: `'+uploadedId+'`'));assert.doesNotMatch(summary,/synthetic-token|original/);
   }finally{f.cleanup();}
 });
 
@@ -117,6 +161,7 @@ test('a repeat release verifies the serving version and assets without submittin
     const calls = readFileSync(f.log, 'utf8');
     assert.equal(existsSync(f.state), false);
     assert.ok(calls.includes('/inventory.js'));
+    assert.doesNotMatch(calls, /wrangler versions (?:upload|deploy) /);
     assert.match(readFileSync(f.summary, 'utf8'), /already serving/);
   } finally {
     f.cleanup();
@@ -196,7 +241,60 @@ test('deploy-time build, resource additions and migrations fail closed',()=>{
 });
 
 test('uncertain deploy or failed readback requires inspection before retry',()=>{
-  for(const [env,pattern] of [[{CI_MOCK_DEPLOY_ERROR:'1'},/Deployment outcome uncertain/],[{CI_MOCK_WRONG_TAG:'1'},/Inspect the deployment before retrying/],[{CI_MOCK_CHANGED_VAR:'1'},/Could not verify serving bindings/],[{CI_MOCK_REMOVED_SECRET:'1'},/Inspect the deployment before retrying/],[{CI_MOCK_ROSTER_OPEN:'1'},/Signed-out roster protection/],[{CI_MOCK_ASSET_CHANGED:'1'},/Delivered app.js differs/],[{CI_MOCK_MAIN_CHANGES_ON_CALL:'3'},/Main changed during the release/]]){
+  for(const [env,pattern] of [[{CI_MOCK_DEPLOY_ERROR:'1'},/Deployment outcome uncertain/],[{CI_MOCK_WRONG_TAG:'1'},/Inspect the deployment before retrying/],[{CI_MOCK_CHANGED_VAR:'1'},/Could not verify serving bindings/],[{CI_MOCK_REMOVED_SECRET:'1'},/Inspect the deployment before retrying/],[{CI_MOCK_ROSTER_OPEN:'1'},/Signed-out roster protection/],[{CI_MOCK_ASSET_CHANGED:'1'},/Delivered app.js differs/],[{CI_MOCK_MAIN_CHANGED_AFTER_ACTIVATION:'1'},/Main changed during the release/]]){
     const f=fixture();try{const r=f.run(env);assert.notEqual(r.status,0);assert.match(r.stderr,pattern);assert.equal(existsSync(f.state),true);assert.doesNotMatch(r.stderr,/synthetic-token|original/);}finally{f.cleanup();}
+  }
+});
+
+test('failed uploads and invalid upload receipts never move production traffic', () => {
+  const cases = [
+    {CI_MOCK_UPLOAD_ERROR: '1'},
+    ...['missing', 'invalid-json', 'duplicate', 'wrong-worker', 'wrong-id'].map(value => ({CI_MOCK_RECEIPT: value})),
+  ];
+  for (const env of cases) {
+    const f = fixture();
+    try {
+      const r = f.run(env);
+      assert.notEqual(r.status, 0, JSON.stringify(env));
+      assert.ok(existsSync(f.state + '.uploaded'));
+      assert.doesNotMatch(readFileSync(f.log,'utf8'), /wrangler versions deploy /);
+      assert.equal(existsSync(f.state), false);
+    } finally { f.cleanup(); }
+  }
+});
+
+test('candidate metadata and current deployment must still match before assigning traffic', () => {
+  for (const flag of ['CI_MOCK_BAD_CANDIDATE_TAG','CI_MOCK_BAD_CANDIDATE_VAR','CI_MOCK_CANDIDATE_REMOVED_SECRET','CI_MOCK_MAIN_CHANGED_AFTER_UPLOAD','CI_MOCK_DEPLOYMENT_MOVED_AFTER_UPLOAD']) {
+    const f = fixture();
+    try {
+      const r = f.run({[flag]: '1'});
+      assert.notEqual(r.status, 0, flag);
+      assert.ok(existsSync(f.state + '.uploaded'));
+      assert.doesNotMatch(readFileSync(f.log,'utf8'), /wrangler versions deploy /);
+      assert.equal(existsSync(f.state), false);
+    } finally { f.cleanup(); }
+  }
+});
+
+test('a different sole serving version with the same tag does not satisfy activation readback', () => {
+  const f = fixture();
+  try {
+    const r = f.run({CI_MOCK_STALE_SAME_TAG: '1'});
+    assert.notEqual(r.status, 0);
+    assert.equal(readFileSync(f.state, 'utf8'), uploadedId);
+    assert.doesNotMatch(readFileSync(f.summary, 'utf8'), /Serving Worker version:/);
+    assert.doesNotMatch(readFileSync(f.log,'utf8'), /curl .*inventory\.js/);
+  } finally { f.cleanup(); }
+});
+
+test('the public subdomain and preview route settings are checked before uploading', () => {
+  for (const flag of ['CI_MOCK_DISABLED_SUBDOMAIN', 'CI_MOCK_PREVIEW_ROUTES']) {
+    const f = fixture();
+    try {
+      const result = f.run({[flag]: '1'});
+      assert.notEqual(result.status, 0, flag);
+      assert.equal(existsSync(f.state + '.uploaded'), false);
+      assert.equal(existsSync(f.state), false);
+    } finally { f.cleanup(); }
   }
 });

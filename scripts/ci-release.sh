@@ -38,25 +38,51 @@ fi
 
 printf 'Code-only release: prior Worker version `%s`, source `%s`, UTC `%s`.\n\nNo D1 schema, table counts, or Time Travel bookmark were checked. Database review remains separate.\n\n' "$before_id" "$before_tag" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_STEP_SUMMARY"
 [[ "$(current_main)" == "$EXPECTED_MAIN_SHA" ]] || fail 'Main changed before deployment.'
+expected_id=$before_id
+jq -S '.bindings' "$workdir/before.json" > "$workdir/bindings-before.json"
 if [[ "$before_tag" == "$EXPECTED_MAIN_SHA" ]]; then
   printf 'The requested revision is already serving. Verifying its bindings and public assets.\n' >> "$GITHUB_STEP_SUMMARY"
 else
-  # A second publisher or rollback may have taken place during preflight.
+  # With previews disabled, pinned Wrangler uploads a version without discovering the account's subdomain.
+  account_id=$(jq -er '.account_id' "$config")
+  route="https://api.cloudflare.com/client/v4/accounts/$account_id/workers/scripts/hauntologies-nyc/subdomain"
+  printf 'Authorization: Bearer %s\n' "$CLOUDFLARE_API_TOKEN" |
+    curl --fail --silent --show-error --max-time 20 --header @- "$route" |
+    jq -e '.success == true and .result.enabled == true and .result.previews_enabled == false' >/dev/null ||
+    fail 'Worker route or preview settings differ from the release contract.'
+
+  receipt=$workdir/upload.jsonl
+  WRANGLER_OUTPUT_FILE_PATH="$receipt" "$wrangler" versions upload --config "$config" --keep-vars --tag "$EXPECTED_MAIN_SHA" --message "Release $EXPECTED_MAIN_SHA" ||
+    fail 'The Worker version upload did not complete. Inspect uploaded versions before retrying.'
+  expected_id=$(jq -ers '
+    map(select(.type == "version-upload")) | select(length == 1) | .[0]
+    | select(.version == 1 and .worker_name == "hauntologies-nyc" and .worker_name_overridden != true)
+    | .version_id | strings | select(test("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"))
+  ' "$receipt") || fail 'Wrangler did not return one valid upload receipt for the intended Worker.'
+  "$wrangler" versions view "$expected_id" --name hauntologies-nyc --json | node "$check" snapshot "$config" > "$workdir/uploaded.json" ||
+    fail 'Uploaded version failed its binding preflight.'
+  jq -e --arg sha "$EXPECTED_MAIN_SHA" '.tag == $sha' "$workdir/uploaded.json" >/dev/null || fail 'Uploaded version has the wrong source tag.'
+  jq -S '.bindings' "$workdir/uploaded.json" > "$workdir/bindings-uploaded.json"
+  cmp -s "$workdir/bindings-before.json" "$workdir/bindings-uploaded.json" || fail 'Uploaded version bindings differ from the serving version.'
+
+  [[ "$(current_main)" == "$EXPECTED_MAIN_SHA" ]] || fail 'Main changed before traffic promotion.'
   "$wrangler" deployments status --name hauntologies-nyc --json > "$workdir/current-deployment.json"
   jq -e --arg id "$before_id" '.versions | length == 1 and .[0].percentage == 100 and .[0].version_id == $id' "$workdir/current-deployment.json" >/dev/null ||
     fail 'The serving deployment changed during preflight. Inspect it before retrying.'
-  if ! "$wrangler" deploy --config "$config" --keep-vars --tag "$EXPECTED_MAIN_SHA" --message "Release $EXPECTED_MAIN_SHA"; then
-    printf 'Deployment command failed; it may have changed production. Inspect the serving version before retrying.\n\n' >> "$GITHUB_STEP_SUMMARY"
+  # Traffic promotion needs only the Worker identity. Leave routes and non-versioned settings in place.
+  jq '{name,account_id}' "$config" > "$workdir/traffic.json"
+  if ! "$wrangler" versions deploy "${expected_id}@100" --config "$workdir/traffic.json" --yes --message "Release $EXPECTED_MAIN_SHA"; then
+    printf 'Promotion of Worker version `%s` returned an error. Inspect serving traffic before retrying.\n\n' "$expected_id" >> "$GITHUB_STEP_SUMMARY"
     fail 'Deployment outcome uncertain. Inspect the serving version before retrying.'
   fi
-  printf 'Deployment submitted. If verification fails, inspect the serving version before retrying.\n\n' >> "$GITHUB_STEP_SUMMARY"
+  printf 'Traffic promotion submitted for Worker version `%s`.\n\n' "$expected_id" >> "$GITHUB_STEP_SUMMARY"
 fi
 
 after_id=''
 for attempt in {1..12}; do
   "$wrangler" deployments status --name hauntologies-nyc --json > "$workdir/after-deployment.json"
   candidate=$(jq -r '.versions | if length == 1 and .[0].percentage == 100 then .[0].version_id else empty end' "$workdir/after-deployment.json")
-  if [[ -n "$candidate" ]]; then
+  if [[ "$candidate" == "$expected_id" ]]; then
     if ! "$wrangler" versions view "$candidate" --name hauntologies-nyc --json | node "$check" snapshot "$config" > "$workdir/after.json"; then
       fail 'Could not verify serving bindings or variables. Inspect the deployment before retrying.'
     fi
@@ -68,7 +94,6 @@ for attempt in {1..12}; do
   sleep 5
 done
 [[ -n "$after_id" ]] || fail 'Could not confirm the serving version. Inspect the deployment before retrying.'
-jq -S '.bindings' "$workdir/before.json" > "$workdir/bindings-before.json"
 jq -S '.bindings' "$workdir/after.json" > "$workdir/bindings-after.json"
 cmp -s "$workdir/bindings-before.json" "$workdir/bindings-after.json" || fail 'Worker bindings or variables changed after deployment. Inspect the deployment before retrying.'
 
