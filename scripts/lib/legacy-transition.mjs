@@ -24,6 +24,8 @@ const fields={
 const quote=value=>value===null?'NULL':typeof value==='number'&&Number.isFinite(value)?String(value):typeof value==='string'?"'"+value.replaceAll("'","''")+"'":(()=>{throw Error('Unsupported SQL value');})();
 const objectSQL=(table,columns)=>'json_object('+columns.flatMap(key=>[quote(key),table+'.'+key]).join(',')+')';
 const selector=table=>table==='workflow_submissions'?'id IN (SELECT id FROM eligible)':table==='approved_records'?'id IN (SELECT id FROM target_ids)':table==='workflow_targets'?'record_id IN (SELECT id FROM target_ids)':'submission_id IN (SELECT id FROM eligible)';
+// Scalar subqueries can return JSON as plain text. Mark each array as JSON
+// before embedding it in the snapshot so its shape is stable across SQLite versions.
 export const LEGACY_SNAPSHOT_SQL=`WITH eligible AS MATERIALIZED (
  SELECT s.id,s.owner_id FROM workflow_submissions s
  WHERE s.review_state IN ('submitted','approved','merged','published') AND s.created_at<${quote(cutoff)}
@@ -35,8 +37,8 @@ export const LEGACY_SNAPSHOT_SQL=`WITH eligible AS MATERIALIZED (
  UNION SELECT json_extract(t.value,'$.record_id') FROM workflow_jobs j,json_each(j.manifest_json,'$.targets') t WHERE j.submission_id IN (SELECT id FROM eligible)
 )
 SELECT json_object(
-${Object.entries(fields).map(([table,columns])=>`${quote(table)},(SELECT json_group_array(${objectSQL(table,columns)}) FROM ${table} WHERE ${selector(table)})`).join(',\n')},
-'owners',(SELECT json_group_array(json_object('owner_id',e.owner_id,'verified',COALESCE(u.emailVerified,0),'prefix',CASE WHEN u.emailVerified=1 AND instr(u.email,'@')>1 THEN substr(u.email,1,instr(u.email,'@')-1) END,'hidden',EXISTS(SELECT 1 FROM contributor_roster_hidden h WHERE h.user_id=u.id))) FROM (SELECT DISTINCT owner_id FROM eligible) e LEFT JOIN hny_auth_user u ON 'map_'||u.id=e.owner_id)) AS snapshot`;
+${Object.entries(fields).map(([table,columns])=>`${quote(table)},json((SELECT json_group_array(${objectSQL(table,columns)}) FROM ${table} WHERE ${selector(table)}))`).join(',\n')},
+'owners',json((SELECT json_group_array(json_object('owner_id',e.owner_id,'verified',COALESCE(u.emailVerified,0),'prefix',CASE WHEN u.emailVerified=1 AND instr(u.email,'@')>1 THEN substr(u.email,1,instr(u.email,'@')-1) END,'hidden',EXISTS(SELECT 1 FROM contributor_roster_hidden h WHERE h.user_id=u.id))) FROM (SELECT DISTINCT owner_id FROM eligible) e LEFT JOIN hny_auth_user u ON 'map_'||u.id=e.owner_id))) AS snapshot`;
 const keyOf=table=>table==='workflow_targets'?'record_id':'id';
 const same=(a,b)=>stable(a)===stable(b);
 const where=row=>Object.entries(row).map(([key,value])=>key+' IS '+quote(value)).join(' AND ');
