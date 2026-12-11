@@ -31,13 +31,26 @@ before_tag=$(jq -er '.tag' "$workdir/before.json")
 git rev-parse --verify "${before_tag}^{commit}" >/dev/null || fail 'The serving version has no resolvable source tag.'
 git diff --quiet "$before_tag" "$EXPECTED_MAIN_SHA" -- drizzle ':(glob)**/migrations/**' || fail 'Migration changes need separate review before release.'
 
+if [[ "${GITHUB_EVENT_NAME:-}" == push ]]; then
+  git diff --quiet "$before_tag" "$EXPECTED_MAIN_SHA" -- . ':(exclude)public/inventory.js' ':(exclude)tests/fixtures/catalog-source-count.json' ||
+    fail 'Changes outside the catalog are awaiting release. Review them and dispatch the exact main revision.'
+fi
+
 printf 'Code-only release: prior Worker version `%s`, source `%s`, UTC `%s`.\n\nNo D1 schema, table counts, or Time Travel bookmark were checked. Database review remains separate.\n\n' "$before_id" "$before_tag" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_STEP_SUMMARY"
 [[ "$(current_main)" == "$EXPECTED_MAIN_SHA" ]] || fail 'Main changed before deployment.'
-if ! "$wrangler" deploy --config "$config" --keep-vars --tag "$EXPECTED_MAIN_SHA" --message "CI release $EXPECTED_MAIN_SHA"; then
-  printf 'Deployment command failed; it may have changed production. Inspect the serving version before retrying.\n\n' >> "$GITHUB_STEP_SUMMARY"
-  fail 'Deployment outcome uncertain. Inspect the serving version before retrying.'
+if [[ "$before_tag" == "$EXPECTED_MAIN_SHA" ]]; then
+  printf 'The requested revision is already serving. Verifying its bindings and public assets.\n' >> "$GITHUB_STEP_SUMMARY"
+else
+  # A second publisher or rollback may have taken place during preflight.
+  "$wrangler" deployments status --name hauntologies-nyc --json > "$workdir/current-deployment.json"
+  jq -e --arg id "$before_id" '.versions | length == 1 and .[0].percentage == 100 and .[0].version_id == $id' "$workdir/current-deployment.json" >/dev/null ||
+    fail 'The serving deployment changed during preflight. Inspect it before retrying.'
+  if ! "$wrangler" deploy --config "$config" --keep-vars --tag "$EXPECTED_MAIN_SHA" --message "Release $EXPECTED_MAIN_SHA"; then
+    printf 'Deployment command failed; it may have changed production. Inspect the serving version before retrying.\n\n' >> "$GITHUB_STEP_SUMMARY"
+    fail 'Deployment outcome uncertain. Inspect the serving version before retrying.'
+  fi
+  printf 'Deployment submitted. If verification fails, inspect the serving version before retrying.\n\n' >> "$GITHUB_STEP_SUMMARY"
 fi
-printf 'Deployment submitted. If verification fails, inspect the serving version before retrying.\n\n' >> "$GITHUB_STEP_SUMMARY"
 
 after_id=''
 for attempt in {1..12}; do
@@ -65,7 +78,7 @@ code=$(curl --silent --show-error --max-time 20 -o "$workdir/signed-out.json" -w
 [[ "$code" == 401 ]] || fail 'Signed-out roster protection did not return 401.'
 curl --fail --silent --show-error --max-time 20 -H 'Cache-Control: no-cache' "$origin/" -o "$workdir/root.html"
 cmp -s web/index.html "$workdir/root.html" || fail 'Delivered map HTML differs from the prepared source.'
-for asset in app.js contributions.js place-history.js account.js account-state.js record-editor.js edits.js map-plot.js contribution-preview.js style.css contribution-form.css registration-policy.js; do
+for asset in app.js inventory.js contributions.js place-history.js account.js account-state.js record-editor.js edits.js map-plot.js contribution-preview.js style.css contribution-form.css registration-policy.js; do
   curl --fail --silent --show-error --max-time 20 -H 'Cache-Control: no-cache' "$origin/$asset" -o "$workdir/$asset"
   cmp -s "dist/client/$asset" "$workdir/$asset" || fail "Delivered $asset differs from the prepared asset."
 done

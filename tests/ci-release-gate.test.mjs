@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync, existsSync, mkdirSync, readFileSync, copyFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 
 const sha = 'a'.repeat(40);
-const assets=['app.js','contributions.js','place-history.js','account.js','account-state.js','record-editor.js','edits.js','map-plot.js','contribution-preview.js','style.css','contribution-form.css','registration-policy.js'];
+const assets=['app.js','inventory.js','contributions.js','place-history.js','account.js','account-state.js','record-editor.js','edits.js','map-plot.js','contribution-preview.js','style.css','contribution-form.css','registration-policy.js'];
 const releaseScript = path.resolve('scripts/ci-release.sh');
 const checkScript = path.resolve('scripts/check-code-only-release.mjs');
 const expectedConfig = () => ({
@@ -37,6 +37,13 @@ else if (name === 'git') {
     console.log(args[1] === 'HEAD' ? (process.env.CI_MOCK_WRONG_CHECKOUT ? 'b'.repeat(40) : sha) : '1234567');
   }
   if (args[0] === 'diff' && args.includes('drizzle') && process.env.CI_MOCK_MIGRATION_DIFF) process.exit(1);
+  if (args[0] === 'diff' && args.includes(':(exclude)public/inventory.js') && process.env.CI_MOCK_DIFF_REPO) {
+    const result = require('node:child_process').spawnSync('git', ['diff','--quiet',...args.slice(args.indexOf('--'))], {
+      cwd: process.env.CI_MOCK_DIFF_REPO,
+      env: { ...process.env, PATH: process.env.CI_MOCK_ORIGINAL_PATH },
+    });
+    process.exit(result.status ?? 2);
+  }
   if (args[0] === 'diff' && !args.includes('drizzle') && process.env.CI_MOCK_DIRTY_SOURCE) process.exit(1);
 } else if (name === 'sleep') process.exit(0);
 else if (name === 'curl') {
@@ -47,7 +54,11 @@ else if (name === 'curl') {
   else { const asset = path.basename(url); if(process.env.CI_MOCK_ASSET_CHANGED||process.env.CI_MOCK_BAD_ASSET===asset)fs.writeFileSync(args[output+1],'wrong');else fs.copyFileSync(path.join('dist','client',asset), args[output+1]); }
 } else if (name === 'wrangler') {
   if (args[0] === 'deploy') { fs.writeFileSync(state, 'deployed'); if(process.env.CI_MOCK_DEPLOY_ERROR)process.exit(1); console.log('synthetic deploy'); }
-  else if (args[0] === 'deployments') console.log(JSON.stringify({versions:[{version_id:fs.existsSync(state)?'after':'before',percentage:100}]}));
+  else if (args[0] === 'deployments') {
+    const changed = process.env.CI_MOCK_DEPLOYMENT_MOVED && fs.existsSync(state + '.read');
+    fs.writeFileSync(state + '.read', '');
+    console.log(JSON.stringify({versions:[{version_id:fs.existsSync(state)?'after':changed?'intervening':'before',percentage:100}]}));
+  }
   else if (args[0] === 'versions') {
     const after=args[2]==='after';
     const vars={CAIL_ENABLED:'false',MAP_ACCOUNTS_ENABLED:'true',REGISTRATION_ELIGIBILITY_ENABLED:'true',CONTRIBUTIONS_OPEN_REVIEW:'true'};
@@ -60,7 +71,7 @@ else if (name === 'curl') {
     if(after&&process.env.CI_MOCK_REMOVED_SECRET)bindings.splice(bindings.findIndex(x=>x.name==='MAP_AUTH_SECRET'),1);
     if(process.env.CI_MOCK_UNKNOWN_SECRET)bindings.push({type:'secret_text',name:'SURPRISE_SECRET'});
     if(process.env.CI_MOCK_UNKNOWN_BINDING)bindings.push({type:'kv_namespace',name:'SURPRISE',namespace_id:'other'});
-    console.log(JSON.stringify({annotations:{'workers/tag':!after || process.env.CI_MOCK_WRONG_TAG ? '1234567' : sha},resources:{bindings}}));
+    console.log(JSON.stringify({annotations:{'workers/tag':(!after && !process.env.CI_MOCK_ALREADY_SERVING) || process.env.CI_MOCK_WRONG_TAG ? '1234567' : sha},resources:{bindings}}));
   } else process.exit(91); // A D1 call is never part of this release.
 } else process.exit(2);
 `;
@@ -98,8 +109,68 @@ test('code-only release checks versions, bindings, variables and assets without 
   }finally{f.cleanup();}
 });
 
+test('a repeat release verifies the serving version and assets without submitting another deployment', () => {
+  const f = fixture();
+  try {
+    const result = f.run({CI_MOCK_ALREADY_SERVING: '1'});
+    assert.equal(result.status, 0, result.stderr);
+    const calls = readFileSync(f.log, 'utf8');
+    assert.equal(existsSync(f.state), false);
+    assert.ok(calls.includes('/inventory.js'));
+    assert.match(readFileSync(f.summary, 'utf8'), /already serving/);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('a change to the serving version during preflight stops deployment', () => {
+  const f = fixture();
+  try {
+    const result = f.run({CI_MOCK_DEPLOYMENT_MOVED: '1'});
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /serving deployment changed during preflight/);
+    assert.equal(existsSync(f.state), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('catalog pushes accept the source-count fixture and require manual release for changes to executable tests', () => {
+  for (const [event, hasOtherChanges, shouldDeploy] of [
+    ['push', false, true],
+    ['push', true, false],
+    ['workflow_dispatch', true, true],
+  ]) {
+    const f = fixture();
+    try {
+      const repo = path.join(f.dir, 'catalog');
+      const countFile = path.join(repo, 'tests/fixtures/catalog-source-count.json');
+      const inventory = path.join(repo, 'public/inventory.js');
+      const testFile = path.join(repo, 'tests/public-provenance-projection.test.mjs');
+      mkdirSync(path.dirname(countFile), {recursive: true});
+      mkdirSync(path.dirname(inventory), {recursive: true});
+      writeFileSync(inventory, 'window.NYC_INVENTORY = {};\n');
+      writeFileSync(countFile, '644\n');
+      writeFileSync(testFile, 'import "node:test";\n');
+      execFileSync('git', ['init', '--quiet'], {cwd: repo});
+      execFileSync('git', ['add', '.'], {cwd: repo});
+      writeFileSync(inventory, 'window.NYC_INVENTORY = {records: []};\n');
+      writeFileSync(countFile, '645\n');
+      if (hasOtherChanges) writeFileSync(testFile, 'throw new Error();\n');
+      const r = f.run({GITHUB_EVENT_NAME: event, CI_MOCK_DIFF_REPO: repo, CI_MOCK_ORIGINAL_PATH: process.env.PATH});
+      assert.equal(r.status === 0, shouldDeploy, r.stderr);
+      assert.equal(existsSync(f.state), shouldDeploy);
+      if (!shouldDeploy) assert.match(r.stderr, /Changes outside the catalog/);
+      const calls = readFileSync(f.log, 'utf8');
+      if (event === 'push') assert.ok(calls.includes('git diff --quiet 1234567 '+sha+' -- . '));
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
 test('changed map HTML or an affected UI asset fails release readback',()=>{
-  for(const [overrides,pattern] of [[{CI_MOCK_HTML_CHANGED:'1'},/Delivered map HTML differs/],...['account.js','account-state.js','record-editor.js','registration-policy.js','contribution-form.css'].map(name=>[{CI_MOCK_BAD_ASSET:name},new RegExp('Delivered '+name.replaceAll('.','\\.')+' differs')])]){
+  for(const [overrides,pattern] of [[{CI_MOCK_HTML_CHANGED:'1'},/Delivered map HTML differs/],...['inventory.js','account.js','account-state.js','record-editor.js','registration-policy.js','contribution-form.css'].map(name=>[{CI_MOCK_BAD_ASSET:name},new RegExp('Delivered '+name.replaceAll('.','\\.')+' differs')])]){
     const f=fixture();try{const r=f.run(overrides);assert.notEqual(r.status,0);assert.match(r.stderr,pattern);assert.equal(existsSync(f.state),true);}finally{f.cleanup();}
   }
 });
