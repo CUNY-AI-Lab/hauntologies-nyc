@@ -101,11 +101,35 @@ curl --fail --silent --show-error --max-time 20 "$origin/api/access-status" > "$
 jq -e '.enabled == true and .account_mode == "map" and .dashboard_enabled == false' "$workdir/access.json" >/dev/null || fail 'Account readiness did not match the release contract.'
 code=$(curl --silent --show-error --max-time 20 -o "$workdir/signed-out.json" -w '%{http_code}' "$origin/api/contributor-roster")
 [[ "$code" == 401 ]] || fail 'Signed-out roster protection did not return 401.'
-curl --fail --silent --show-error --max-time 20 -H 'Cache-Control: no-cache' "$origin/" -o "$workdir/root.html"
-cmp -s web/index.html "$workdir/root.html" || fail 'Delivered map HTML differs from the prepared source.'
+# A serving version can reach the API before its assets reach this edge.
+verify_public_asset() {
+  local url=$1 prepared=$2 label=$3 attempt=0 timeout failure
+  local deadline=$((SECONDS + 60))
+  failure="Could not read $label from the public URL"
+  while (( attempt < 12 )); do
+    timeout=$((deadline - SECONDS))
+    if (( timeout <= 0 )); then break; fi
+    if (( timeout > 20 )); then timeout=20; fi
+    attempt=$((attempt + 1))
+    if curl --fail --silent --show-error --max-time "$timeout" -H 'Cache-Control: no-cache' "$url" -o "$workdir/public-readback"; then
+      if cmp -s "$prepared" "$workdir/public-readback"; then
+        if (( attempt > 1 )); then
+          printf '%s matched the prepared file on read %s.\n' "$label" "$attempt" >> "$GITHUB_STEP_SUMMARY"
+        fi
+        return 0
+      fi
+      failure="Delivered $label differs from the prepared file"
+    else
+      failure="Could not read $label from the public URL"
+    fi
+    if (( attempt == 12 || SECONDS + 5 >= deadline )); then break; fi
+    sleep 5
+  done
+  fail "$failure after $attempt reads."
+}
+verify_public_asset "$origin/" web/index.html 'map HTML'
 for asset in app.js inventory.js contributions.js place-history.js account.js account-state.js record-editor.js edits.js map-plot.js contribution-preview.js style.css contribution-form.css registration-policy.js; do
-  curl --fail --silent --show-error --max-time 20 -H 'Cache-Control: no-cache' "$origin/$asset" -o "$workdir/$asset"
-  cmp -s "dist/client/$asset" "$workdir/$asset" || fail "Delivered $asset differs from the prepared asset."
+  verify_public_asset "$origin/$asset" "dist/client/$asset" "$asset"
 done
 printf 'Serving Worker version: `%s` at source `%s`. Binding names and variable hashes were checked.\n' "$after_id" "$EXPECTED_MAIN_SHA" >> "$GITHUB_STEP_SUMMARY"
 [[ "$(current_main)" == "$EXPECTED_MAIN_SHA" ]] || fail 'Main changed during the release; review the serving revision.'

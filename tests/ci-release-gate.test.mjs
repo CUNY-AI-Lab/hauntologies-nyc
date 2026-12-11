@@ -62,7 +62,23 @@ else if (name === 'curl') {
   } else if (url.endsWith('/api/access-status')) console.log(JSON.stringify({enabled:true,account_mode:'map',dashboard_enabled:false}));
   else if (url.endsWith('/api/contributor-roster')) { fs.writeFileSync(args[output+1], '{}'); process.stdout.write(process.env.CI_MOCK_ROSTER_OPEN?'200':'401'); }
   else if (url.endsWith('/')) { if(process.env.CI_MOCK_HTML_CHANGED)fs.writeFileSync(args[output+1],'wrong');else fs.copyFileSync(path.join('web','index.html'),args[output+1]); }
-  else { const asset = path.basename(url); if(process.env.CI_MOCK_ASSET_CHANGED||process.env.CI_MOCK_BAD_ASSET===asset)fs.writeFileSync(args[output+1],'wrong');else fs.copyFileSync(path.join('dist','client',asset), args[output+1]); }
+  else {
+    const asset = path.basename(url);
+    let stale = false;
+    if (asset === 'inventory.js' && (process.env.CI_MOCK_STALE_INVENTORY_READS || process.env.CI_MOCK_FAILED_INVENTORY_READS)) {
+      const counter = state + '.inventory-reads';
+      const read = fs.existsSync(counter) ? Number(fs.readFileSync(counter, 'utf8')) + 1 : 1;
+      fs.writeFileSync(counter, String(read));
+      if (read <= Number(process.env.CI_MOCK_FAILED_INVENTORY_READS)) {
+        // A failed transfer may leave a file, even one that compares equal.
+        fs.copyFileSync(path.join('dist','client',asset), args[output+1]);
+        process.exit(28);
+      }
+      stale = read <= Number(process.env.CI_MOCK_STALE_INVENTORY_READS);
+    }
+    if (stale || process.env.CI_MOCK_ASSET_CHANGED || process.env.CI_MOCK_BAD_ASSET === asset) fs.writeFileSync(args[output+1], 'wrong');
+    else fs.copyFileSync(path.join('dist','client',asset), args[output+1]);
+  }
 } else if (name === 'wrangler') {
   if (args[0] === 'versions' && args[1] === 'upload') {
     fs.writeFileSync(state + '.uploaded', uploadedId);
@@ -295,6 +311,40 @@ test('the public subdomain and preview route settings are checked before uploadi
       assert.notEqual(result.status, 0, flag);
       assert.equal(existsSync(f.state + '.uploaded'), false);
       assert.equal(existsSync(f.state), false);
+    } finally { f.cleanup(); }
+  }
+});
+
+test('catalog readback waits for the ordinary URL to serve the new bytes and bounds the retry period', () => {
+  const catalogUrl = 'https://hauntologies-nyc.ailab-452.workers.dev/inventory.js';
+  const cases = [
+    ['CI_MOCK_STALE_INVENTORY_READS', 2, 3, true],
+    ['CI_MOCK_STALE_INVENTORY_READS', 20, 12, false],
+    ['CI_MOCK_FAILED_INVENTORY_READS', 2, 3, true],
+    ['CI_MOCK_FAILED_INVENTORY_READS', 20, 12, false],
+  ];
+  for (const [flag, failures, expectedReads, shouldSucceed] of cases) {
+    const f = fixture();
+    try {
+      const result = f.run({[flag]: String(failures)});
+      assert.equal(result.status === 0, shouldSucceed, result.stderr);
+      if (!shouldSucceed) {
+        const diagnostic = flag === 'CI_MOCK_FAILED_INVENTORY_READS'
+          ? /Could not read inventory\.js from the public URL after 12 reads/
+          : /Delivered inventory\.js differs from the prepared file after 12 reads/;
+        assert.match(result.stderr, diagnostic);
+      }
+      const calls = readFileSync(f.log, 'utf8').trim().split('\n');
+      const uploads = calls.filter(line => line.startsWith('wrangler versions upload '));
+      const activations = calls.filter(line => line.startsWith('wrangler versions deploy '));
+      assert.equal(uploads.length, 1);
+      assert.equal(activations.length, 1);
+      assert.ok(activations[0].includes(uploadedId + '@100 '));
+      const reads = calls.filter(line => line.startsWith('curl ') && line.includes('/inventory.js'));
+      assert.equal(reads.length, expectedReads);
+      for (const line of reads) assert.equal(line.split(' ').find(arg => arg.startsWith('https://')), catalogUrl);
+      assert.ok(calls.indexOf(reads[0]) > calls.indexOf(activations[0]));
+      assert.equal(calls.filter(line => line === 'sleep 5').length, expectedReads - 1);
     } finally { f.cleanup(); }
   }
 });
