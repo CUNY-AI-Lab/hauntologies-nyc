@@ -22,11 +22,24 @@ config=dist/server/wrangler.live.json
 check=scripts/check-code-only-release.mjs
 origin=https://hauntologies-nyc.ailab-452.workers.dev
 
+# A new version UUID can take a few seconds to appear in the Workers API.
+snapshot_version() {
+  local id=$1 attempt
+  for attempt in {1..8}; do
+    if "$wrangler" versions view "$id" --name hauntologies-nyc --json > "$workdir/version.json"; then
+      node "$check" snapshot "$config" < "$workdir/version.json"
+      return
+    fi
+    if (( attempt < 8 )); then sleep 5; fi
+  done
+  return 1
+}
+
 # No deploy-time build command, resource provisioning, or schema migration is allowed.
 node "$check" config "$config"
 "$wrangler" deployments status --name hauntologies-nyc --json > "$workdir/before-deployment.json"
 before_id=$(jq -er '.versions | select(length == 1 and .[0].percentage == 100) | .[0].version_id' "$workdir/before-deployment.json")
-"$wrangler" versions view "$before_id" --name hauntologies-nyc --json | node "$check" snapshot "$config" > "$workdir/before.json"
+snapshot_version "$before_id" > "$workdir/before.json"
 before_tag=$(jq -er '.tag' "$workdir/before.json")
 git rev-parse --verify "${before_tag}^{commit}" >/dev/null || fail 'The serving version has no resolvable source tag.'
 git diff --quiet "$before_tag" "$EXPECTED_MAIN_SHA" -- drizzle ':(glob)**/migrations/**' || fail 'Migration changes need separate review before release.'
@@ -59,7 +72,7 @@ else
     | select(.version == 1 and .worker_name == "hauntologies-nyc" and .worker_name_overridden != true)
     | .version_id | strings | select(test("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"))
   ' "$receipt") || fail 'Wrangler did not return one valid upload receipt for the intended Worker.'
-  "$wrangler" versions view "$expected_id" --name hauntologies-nyc --json | node "$check" snapshot "$config" > "$workdir/uploaded.json" ||
+  snapshot_version "$expected_id" > "$workdir/uploaded.json" ||
     fail 'Uploaded version failed its binding preflight.'
   jq -e --arg sha "$EXPECTED_MAIN_SHA" '.tag == $sha' "$workdir/uploaded.json" >/dev/null || fail 'Uploaded version has the wrong source tag.'
   jq -S '.bindings' "$workdir/uploaded.json" > "$workdir/bindings-uploaded.json"
@@ -83,7 +96,7 @@ for attempt in {1..12}; do
   "$wrangler" deployments status --name hauntologies-nyc --json > "$workdir/after-deployment.json"
   candidate=$(jq -r '.versions | if length == 1 and .[0].percentage == 100 then .[0].version_id else empty end' "$workdir/after-deployment.json")
   if [[ "$candidate" == "$expected_id" ]]; then
-    if ! "$wrangler" versions view "$candidate" --name hauntologies-nyc --json | node "$check" snapshot "$config" > "$workdir/after.json"; then
+    if ! snapshot_version "$candidate" > "$workdir/after.json"; then
       fail 'Could not verify serving bindings or variables. Inspect the deployment before retrying.'
     fi
     if jq -e --arg sha "$EXPECTED_MAIN_SHA" '.tag == $sha' "$workdir/after.json" >/dev/null; then

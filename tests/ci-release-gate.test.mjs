@@ -112,6 +112,11 @@ else if (name === 'curl') {
     const isCandidate = args[2] === uploadedId;
     if (isCandidate && !fs.existsSync(state + '.uploaded')) process.exit(91);
     const after = isCandidate && fs.existsSync(state);
+    if (isCandidate && !after && process.env.CI_MOCK_DELAYED_VERSION_LOOKUP && !fs.existsSync(state + '.lookup-failed')) {
+      fs.writeFileSync(state + '.lookup-failed', '');
+      console.error('Worker version could not be found.');
+      process.exit(1);
+    }
     const vars={CAIL_ENABLED:'false',MAP_ACCOUNTS_ENABLED:'true',REGISTRATION_ELIGIBILITY_ENABLED:'true',CONTRIBUTIONS_OPEN_REVIEW:'true'};
     if((after && process.env.CI_MOCK_CHANGED_VAR) || (isCandidate && process.env.CI_MOCK_BAD_CANDIDATE_VAR))vars.MAP_ACCOUNTS_ENABLED='false';
     if(process.env.CI_MOCK_UNKNOWN_VARIABLE)vars.SURPRISE='unreviewed';
@@ -277,6 +282,23 @@ test('failed uploads and invalid upload receipts never move production traffic',
       assert.equal(existsSync(f.state), false);
     } finally { f.cleanup(); }
   }
+});
+
+test('a newly uploaded version can take a second lookup to become visible before promotion', () => {
+  const f = fixture();
+  try {
+    const result = f.run({CI_MOCK_DELAYED_VERSION_LOOKUP: '1'});
+    assert.equal(result.status, 0, result.stderr);
+    const calls = readFileSync(f.log, 'utf8').trim().split('\n');
+    const uploads = calls.filter(line => line.startsWith('wrangler versions upload '));
+    const promotions = calls.filter(line => line.startsWith('wrangler versions deploy '));
+    assert.equal(uploads.length, 1);
+    assert.equal(promotions.length, 1);
+    assert.ok(promotions[0].startsWith('wrangler versions deploy ' + uploadedId + '@100 '));
+    const beforePromotion = calls.slice(calls.indexOf(uploads[0]) + 1, calls.indexOf(promotions[0]));
+    assert.equal(beforePromotion.filter(line => line.startsWith('wrangler versions view ' + uploadedId + ' ')).length, 2);
+    assert.ok(readFileSync(f.summary, 'utf8').includes('Serving Worker version: `' + uploadedId + '`'));
+  } finally { f.cleanup(); }
 });
 
 test('candidate metadata and current deployment must still match before assigning traffic', () => {
