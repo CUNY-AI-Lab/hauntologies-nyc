@@ -7,8 +7,8 @@ const request=(path,options={})=>new Request(origin+path,options);
 const obsolete={CONTRIBUTIONS_CUNY_ENABLED:'true',CONTRIBUTIONS_CUNY_OWNER_SUBJECT:'cail-'+'a'.repeat(32),IDENTITY:new Proxy({},{get(){throw Error('withdrawn identity was accessed')}})};
 const access={CONTRIBUTIONS_ACCESS_ENABLED:'true',ACCESS_TEAM_DOMAIN:'https://synthetic-team.cloudflareaccess.com',ACCESS_AUDIENCE:'a'.repeat(64),ACCESS_ALLOWED_EMAILS:'owner@example.test'};
 function fixture(){
- const seen={app:[],registration:0,legacy:0};
- const worker=createDemoWorker({fetch:r=>{seen.app.push(r);return new Response('public map')}},async()=>{seen.registration++;return Response.json({ok:true})},async()=>{seen.legacy++;return 'access_'+'b'.repeat(64)});
+ const seen={app:[],legacy:0};
+ const worker=createDemoWorker({fetch:r=>{seen.app.push(r);return new Response('public map')}},async()=>{seen.legacy++;return 'access_'+'b'.repeat(64)});
  return {worker,seen};
 }
 test('withdrawn CUNY settings cannot activate sign-in or fall back to Access',async()=>{
@@ -28,12 +28,13 @@ test('all withdrawn auth and attendee routes stay closed before any identity or 
  }
  assert.equal(seen.legacy,0);assert.equal(seen.app.length,0);
 });
-test('public map and event RSVP remain independent of withdrawn sign-in',async()=>{
+test('public map stays independent of withdrawn sign-in and the removed event RSVP stays closed',async()=>{
  const {worker,seen}=fixture();
- for(const path of ['/','/register','/app.js'])assert.equal((await worker.fetch(request(path,{headers:{'oai-authenticated-user-id':'forged'}}),obsolete,{})).status,200);
+ for(const path of ['/','/app.js'])assert.equal((await worker.fetch(request(path,{headers:{'oai-authenticated-user-id':'forged'}}),obsolete,{})).status,200);
  assert.ok(seen.app.every(r=>r.headers.get('oai-authenticated-user-id')===null));
- assert.equal((await worker.fetch(request('/api/register',{method:'POST'}),obsolete,{})).status,200);
- assert.equal(seen.registration,1);assert.equal(seen.legacy,0);
+ const before=seen.app.length;
+ assert.equal((await worker.fetch(request('/api/register',{method:'POST'}),obsolete,{})).status,401);
+ assert.equal(seen.app.length,before);assert.equal(seen.legacy,0);
 });
 test('account UI and Worker build no longer reference CUNY sign-in or recovery',()=>{
  const html=readFileSync(new URL('../web/index.html',import.meta.url),'utf8');
@@ -42,5 +43,5 @@ test('account UI and Worker build no longer reference CUNY sign-in or recovery',
  assert.doesNotMatch(html,/managelogin[.]cuny|Reset CUNY password|accountSignInHelp/);
  assert.doesNotMatch(build,/cuny-identity|cail-doorway|WorkerIdentity|handleRegistrationDashboard/);
  assert.doesNotMatch(gate,/import.*cuny-identity|cuny[.]/);
- assert.match(html,/href="\/register"/);
+ assert.doesNotMatch(html,/href="\/register"|registration[.]js/);
 });

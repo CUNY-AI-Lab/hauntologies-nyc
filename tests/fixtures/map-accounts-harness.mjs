@@ -14,7 +14,6 @@ export async function harness(t, {mailFailure = false, eligibilityEnabled = fals
   if (!bundle) {
     const compiled = await build({ stdin: { contents: `
       import { createDemoWorker } from './deployment/demo-gate.mjs';
-      import { handleRegistration } from './server/registration.mjs';
       import { createWorkflowService } from './server/workflow-service.mjs';
       import { createWorkflowStore } from './server/workflow-store.mjs';
       import { reviewAuthorization } from './server/review-authorization.mjs';
@@ -25,7 +24,7 @@ export async function harness(t, {mailFailure = false, eligibilityEnabled = fals
           return { status:'accepted' };
         }};
         const handler = {fetch: req => createWorkflowService({publicationMode:env.TEST_PUBLICATION_MODE,store:createWorkflowStore(env.DB), taskSeeds:{tasks:[]}, authorization:reviewAuthorization(env.CONTRIBUTIONS_REVIEWER_IDS, env.CONTRIBUTIONS_PUBLISHER_IDS, env.CONTRIBUTIONS_ADMIN_IDS), geography:{boundaries:${await readFile(path.join(root,'public/data/nyc-borough-boundaries.geojson'),'utf8')}}, staticRecords:[{id:'second-avenue-deli',title:'Synthetic existing place',latitude:40.75,longitude:-73.98}]}).handle(req)};
-        return createDemoWorker(handler, handleRegistration).fetch(request,env,ctx);
+        return createDemoWorker(handler).fetch(request,env,ctx);
       }};
     `, resolveDir: root }, bundle: true, write: false, format: 'esm', platform: 'node', conditions: ['workerd', 'node'], target: 'es2022' });
     bundle = compiled.outputFiles[0].text;

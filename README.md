@@ -6,23 +6,23 @@ A Halloween hackathon at the CUNY Graduate Center on Friday, October 30, 3–6:3
 
 To welcome All Hallows' Eve, please join the GC's M.A. Program in Digital Humanities and M.S. Program in Data Analysis and Visualization for Hauntologies of New York. Together, we'll develop a collaborative map of reported hauntings, spectral places and archival silences using public datasets and digitized collections. No coding experience is required.
 
-[Register here](https://hauntologies-nyc.ailab-452.workers.dev/register). Bring your own laptop if you can, and come in costume if you'd like. Pizza, drinks and Halloween candy will be aplenty.
+To take part, [create a map account](docs/contribution-access.md#create-a-map-account) from **Sign in** on the map. Bring your own laptop if you can, and come in costume if you'd like. Pizza, drinks and Halloween candy will be aplenty.
 
 ## Before you come
 
-Registration asks for your name and email address and shows a receipt on the screen; it does not create a map account or send a confirmation email. CUNY addresses are accepted as they are, while guests from outside CUNY need an access code from the organizers. [Contribution access](docs/contribution-access.md) explains the two sign-ups and the steps for contributing.
+Registration is a map account: you verify your email address, then choose a password. CUNY addresses are accepted as they are, while guests from outside CUNY need an access code from the organizers. [Contribution access](docs/contribution-access.md) explains the sign-up and the steps for contributing.
 
 ## The map
 
-The public map is live at https://hauntologies-nyc.ailab-452.workers.dev. Anyone can search places and addresses, filter by borough, place type, period and location certainty, and view aerial imagery from 1924 forward. Event registration is separate at `/register`; map accounts use verified email and a password chosen after verification.
+The public map is live at https://hauntologies-nyc.ailab-452.workers.dev. Anyone can search places and addresses, filter by borough, place type, period and location certainty, and view aerial imagery from 1924 forward. Map accounts use verified email and a password chosen after verification.
 
 The guides here follow the source on `main`, and the live map can trail `main` until the release owner deploys the latest revision. Signed-in contributors publish a point place, a note on a place, or an edit to a place's fields and sources directly, without a review queue. Each publication has a chosen public username and a short description of the change. A contribution can carry up to three images, and an image goes public only when its owner names its rights. Place cards show History, and contributors can revoke their own published work before deleting its private copy. The public `/activity` page lists recent publications, and the pumpkin in the title card opens Contributors, a list of public usernames with their contribution counts. Attendee-dashboard access remains blocked.
 
 ## Where to go from here
 
-This repository holds the source for the map, the registration page and the guides that explain how they work. Read down this path until you reach the guide for your part:
+This repository holds the source for the map and the guides that explain how they work. Read down this path until you reach the guide for your part:
 
-1. [Contribution access](docs/contribution-access.md) explains event registration, map accounts, direct publication and the contributor controls.
+1. [Contribution access](docs/contribution-access.md) explains map accounts, direct publication and the contributor controls.
 2. [Direct publication and revision history](docs/direct-publication.md) sets out the publication, History, Undo, revocation and image rules.
 3. [Private images](docs/private-images.md) describes image limits, uploads and who can see a saved image.
 4. [Contributors and place details](docs/contributors-page.md) and [Activity and image descriptions](docs/activity-and-image-descriptions.md) document the public Contributors dropdown, the Activity page and their data limits.

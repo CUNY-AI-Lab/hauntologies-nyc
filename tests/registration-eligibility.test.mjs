@@ -24,19 +24,13 @@ test('CUNY admission matches complete ASCII domains and preserves each flow’s 
   assert.equal(await registrationAllowed('guest@example.test',undefined,{}),true);
 });
 
-test('both registration routes enforce CUNY or code without storing codes, creating roles or merging RSVP and account identity', async t => {
+test('account registration enforces CUNY or code without storing codes or creating roles', async t => {
   const h=await harness(t,{eligibilityEnabled:true,guestCode});
   const publicPolicy=await h.call('/api/registration-policy'); assert.deepEqual(publicPolicy.body,{restricted:true}); assert.equal(publicPolicy.headers.get('cache-control'),'no-store');
-  const rsvp=(email,code,key=crypto.randomUUID())=>h.call('/api/register',{name:'Synthetic local guest',email,...(code===undefined?{}:{access_code:code})},'',{'Idempotency-Key':key});
   for (const [i,code] of [undefined,'wrong',123,{},'x'.repeat(257)].entries()) {
-    denied(await rsvp('guest'+i+'@example.test',code));
     denied(await h.call('/api/auth/register',{email:'guest'+i+'@example.test',...(code===undefined?{}:{access_code:code})}));
   }
-  assert.equal(await total(h,'event_registrations'),0);assert.equal(await total(h,'hny_auth_user'),0);assert.equal(await total(h,'hny_test_mail'),0);
-  for (const email of ['rsvp@cuny.edu','Person@GC.CUNY.EDU','rsvp@students.brooklyn.cuny.edu']) assert.equal((await rsvp(email)).status,201);
-  assert.equal((await h.db.prepare("SELECT email FROM event_registrations WHERE email LIKE 'Person@%'").first()).email,'Person@gc.cuny.edu');
-  assert.equal(await total(h,'hny_auth_user'),0);
-  const saved=await rsvp('guest@example.test',guestCode);assert.equal(saved.status,201);
+  assert.equal(await total(h,'hny_auth_user'),0);assert.equal(await total(h,'hny_test_mail'),0);
   const register=await h.call('/api/auth/register',{email:'guest@example.test',access_code:guestCode});assert.deepEqual(register.body,{status:'check_email'});
   const token=await h.token('guest@example.test');assert.ok(token);assert.equal(await total(h,'hny_auth_user'),0);
   assert.equal(await total(h,'hny_test_mail'),1);
@@ -53,23 +47,20 @@ test('both registration routes enforce CUNY or code without storing codes, creat
   assert.equal((await h.call('/api/contributions/submission?id='+submitted.body.submission.id,undefined,verified.cookie)).status,200);
 
   assert.deepEqual((await h.call('/api/auth/register',{email:'guest@example.test',access_code:guestCode})).body,register.body);
-  for (const table of ['event_registrations','hny_auth_user','hny_auth_account','hny_auth_session','hny_auth_verification','hny_auth_limits','hny_guest_admissions','hny_test_mail']) assert.ok(!JSON.stringify((await h.db.prepare('SELECT * FROM '+table).all()).results).includes(guestCode),table);
+  for (const table of ['hny_auth_user','hny_auth_account','hny_auth_session','hny_auth_verification','hny_auth_limits','hny_guest_admissions','hny_test_mail']) assert.ok(!JSON.stringify((await h.db.prepare('SELECT * FROM '+table).all()).results).includes(guestCode),table);
   assert.equal((await h.call('/api/auth/register',{email:'MixedCase@GC.CUNY.EDU'})).status,200);assert.ok(await h.token('mixedcase@gc.cuny.edu'));
 });
 
-test('activation keeps old pending guest tokens usable with the current code and preserves existing users and RSVP receipts', async t => {
+test('activation keeps old pending guest tokens usable with the current code and preserves existing users', async t => {
   const h=await harness(t), guest='pending@example.test', cuny='pending@gc.cuny.edu', established='established@example.test';
   const cookie=await h.register(established);
   for (const email of [guest,cuny]) assert.equal((await h.call('/api/auth/register',{email})).status,200);
   const token=await h.token(guest), cunyToken=await h.token(cuny);
-  const key=crypto.randomUUID(), body={name:'Earlier local RSVP',email:guest};
-  const saved=await h.call('/api/register',body,'',{'Idempotency-Key':key});assert.equal(saved.status,201);
   await h.configureEligibility(true,guestCode);
   for (const access_code of [undefined,'wrong']) denied(await h.call('/api/auth/verify',{token,password,...(access_code?{access_code}:{})}));
   assert.equal(await total(h,'hny_auth_user'),1);assert.equal(await total(h,'hny_auth_session'),1);
   assert.equal((await h.call('/api/auth/verify',{token:cunyToken,password})).status,200);
   const completed=await h.call('/api/auth/verify',{token,password,access_code:guestCode});assert.equal(completed.status,200,JSON.stringify(completed.body));
-  const replay=await h.call('/api/register',body,'',{'Idempotency-Key':key});assert.equal(replay.status,200);assert.equal(replay.body.receipt_id,saved.body.receipt_id);
   assert.equal((await h.call('/api/auth/session',undefined,cookie)).status,200);
   assert.equal((await h.call('/api/auth/sign-in',{email:established,password})).status,200);
   assert.equal((await h.call('/api/auth/request-reset',{email:established})).status,200);
@@ -97,15 +88,13 @@ test('passwordless guest sessions require code, missing configuration closes gue
   assert.equal((await h.call('/auth/verify',{token,password})).status,401);
 });
 
-test('rejected guest-code guesses count against durable limits before any RSVP or email is created', async t => {
+test('rejected guest-code guesses count against durable limits before any email is created', async t => {
   const h=await harness(t,{eligibilityEnabled:true,guestCode});
-  for(let i=0;i<30;i++) denied(await h.call('/api/register',{name:'Local attempt',email:'attempt@example.test',access_code:'wrong'},'',{'Idempotency-Key':crypto.randomUUID(),'cf-connecting-ip':'192.0.2.201'}));
-  const limited=await h.call('/api/register',{name:'Local attempt',email:'attempt@example.test',access_code:guestCode},'',{'Idempotency-Key':crypto.randomUUID(),'cf-connecting-ip':'192.0.2.201'});assert.equal(limited.status,429);assert.equal(limited.headers.get('retry-after'),'900');
   // The per-address account budget counts guesses; mail quotas remain for actual email requests.
   const network={'cf-connecting-ip':'192.0.2.202'};
   for(let i=0;i<12;i++) denied(await h.call('/api/auth/register',{email:'attempt@example.test',access_code:'wrong'},'',network));
   assert.equal((await h.call('/api/auth/register',{email:'attempt@example.test',access_code:guestCode},'',network)).status,429);
-  assert.equal(await total(h,'event_registrations'),0);assert.equal(await total(h,'hny_test_mail'),0);assert.equal(await total(h,'hny_auth_user'),0);
+  assert.equal(await total(h,'hny_test_mail'),0);assert.equal(await total(h,'hny_auth_user'),0);
 });
 
 
@@ -140,11 +129,9 @@ test('simultaneous guest verification with admission consumes one token and crea
 });
 
 
-test('one guest code check carries from event registration through email verification and password creation', async t => {
+test('one guest code check carries from account registration through email verification and password creation', async t => {
   const h=await harness(t,{eligibilityEnabled:true,guestCode}), email='once@example.test';
-  const saved=await h.call('/api/register',{name:'Synthetic guest',email,access_code:guestCode},'',{'Idempotency-Key':crypto.randomUUID()});
-  assert.equal(saved.status,201);
-  assert.equal((await h.call('/api/auth/register',{email})).status,200);
+  assert.equal((await h.call('/api/auth/register',{email,access_code:guestCode})).status,200);
   const token=await h.token(email);
   // The admission decision survives a new Worker instance and a code rotation.
   await h.configureEligibility(true,'changed-local-code');

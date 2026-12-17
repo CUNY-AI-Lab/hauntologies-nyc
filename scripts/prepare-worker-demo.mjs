@@ -27,9 +27,8 @@ await fs.copyFile(new URL('../server/pending-places.mjs',import.meta.url),new UR
 await build({entryPoints:[fileURLToPath(new URL('../server/direct-publication.mjs',import.meta.url))],outfile:fileURLToPath(new URL('../dist/server/direct-publication.mjs',import.meta.url)),bundle:true,format:'esm',platform:'node',target:'es2022',conditions:['workerd','node']});
 await build({entryPoints:[fileURLToPath(new URL('../deployment/access-identity.mjs',import.meta.url))],outfile:fileURLToPath(new URL('../dist/server/access-identity.mjs',import.meta.url)),bundle:true,format:'esm',platform:'browser',target:'es2022'});
 await build({entryPoints:[fileURLToPath(new URL('../deployment/map-accounts.mjs',import.meta.url))],outfile:fileURLToPath(new URL('../dist/server/map-accounts.mjs',import.meta.url)),bundle:true,format:'esm',platform:'node',target:'es2022',external:['cloudflare:workers'],conditions:['workerd','node'],minify:true});
-await fs.copyFile(new URL('../server/registration.mjs',import.meta.url),new URL('../dist/server/registration.mjs',import.meta.url));
 await fs.copyFile(new URL('../server/registration-eligibility.mjs',import.meta.url),new URL('../dist/server/registration-eligibility.mjs',import.meta.url));
-await fs.writeFile(new URL('../dist/server/demo-worker.mjs',import.meta.url),"import handler from './index.js';\nimport {createDemoWorker} from './demo-gate.mjs';\nimport {handleRegistration} from './registration.mjs';\nexport default createDemoWorker(handler,handleRegistration);\n");
+await fs.writeFile(new URL('../dist/server/demo-worker.mjs',import.meta.url),"import handler from './index.js';\nimport {createDemoWorker} from './demo-gate.mjs';\nexport default createDemoWorker(handler);\n");
 await fs.writeFile(new URL('../dist/server/wrangler.demo.json',import.meta.url),JSON.stringify(config,null,2)+'\n');
 // These public handlers are bundled through server/runtime.ts by Vinext. Keep
 // their browser assets in the no-bundle release and verify the shipped modules

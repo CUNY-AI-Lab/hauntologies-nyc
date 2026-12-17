@@ -93,15 +93,13 @@ try {
   checks.push('inlaid panel and its accessible headings say Edit; existing-location guidance is visible; menu label remains Contribute');
   await page.locator('#accountButton').click();await page.locator('#accountDialog[open]').waitFor();
   await page.waitForFunction(()=>!document.getElementById('accountContributions').textContent.includes('Loading'));
-  await page.locator('#accountRegistrationSection > details > summary').click();
-  assert.equal(await page.locator('#accountEventLink').getAttribute('href'),'/register');
   for(const [width,height] of [[1440,1000],[390,844],[320,740]]) {
     await page.setViewportSize({width,height});await noOverflow();
-    assert.ok((await box(page.locator('#accountEventLink'))).height>=44);
+    assert.ok((await box(page.locator('#openOwnEdits'))).height>=44);
     await page.screenshot({path:out+'/account-'+width+'.png',fullPage:true});
   }
   await page.locator('#openOwnEdits').click();await page.locator('#ownEditsDialog[open]').waitFor();await page.keyboard.press('Escape');
-  checks.push('Account registration and Edits remain usable with consistent controls at desktop and phone widths');
+  checks.push('Account Edits remain usable with consistent controls at desktop and phone widths');
   await context.request.post(base+'/api/auth/sign-out',{data:{},headers:{origin:base}});
   await page.goto(base);await page.locator('#accountButton').getByText('Sign in',{exact:true}).waitFor();
   const pumpkin=page.locator('#contributorsToggle');
