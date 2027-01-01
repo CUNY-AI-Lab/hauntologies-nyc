@@ -102,7 +102,7 @@
 #accountDialog .registration-content { gap: 16px; padding: 18px; }
 #accountDialog #accountStatus { font-size: 14px; line-height: 1.5; }
 #accountActions { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; }
-#accountDialog :is(#accountActions > button, #accountEventLink, #openOwnEdits) {
+#accountDialog :is(#accountActions > button, #openOwnEdits) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -115,12 +115,8 @@
   font: 400 13px/1.4 Arial, Helvetica, sans-serif;
   text-decoration: none;
 }
-#accountDialog :is(#accountActions > button, #accountEventLink, #openOwnEdits):hover { background: var(--map-control-hover); border-color: #b69a76; }
+#accountDialog :is(#accountActions > button, #openOwnEdits):hover { background: var(--map-control-hover); border-color: #b69a76; }
 #accountDialog :is(#accountActions > button, #openOwnEdits)::after { content: none; }
-#accountRegistrationSection > details { margin: 0 0 16px; padding: 0 0 16px; border-block: 1px solid var(--line); }
-#accountRegistrationSection > details:not([open]) { padding-bottom: 0; }
-#accountRegistrationSection > details > summary { padding: 12px 0; font-size: 13px; }
-#accountRegistration { margin: 0 0 12px; color: var(--muted); font-size: 13px; line-height: 1.5; }
 #accountDialog .account-edits-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 #accountDialog #accountContributions { min-width: 0; margin: 0; font-size: 13px; overflow-wrap: anywhere; }
 

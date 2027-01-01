@@ -1,22 +1,20 @@
 # Contribution access
 
-This guide picks up where the [README](../README.md) leaves off. It explains event registration, map accounts, the contribution form and direct publication. Maintainers can continue to [Running the site](running-the-site.md) for settings and release steps.
+This guide picks up where the [README](../README.md) leaves off. It explains map accounts, the contribution form and direct publication. Maintainers can continue to [Running the site](running-the-site.md) for settings and release steps.
 
 These instructions follow the source on `main`. The live map can trail `main` until the release owner deploys the latest revision, so a control described here may not appear on the live site yet.
 
-## Two sign-ups
+## One sign-up
 
-Event registration records a name and email address and shows a receipt on the screen. It does not create a map account or send a confirmation email. A map account is the email-and-password login used to save and submit contributions. The two sign-ups are independent, and an event registration made on another device or browser will not appear in this browser's Account dialog.
-
-The registration page at https://hauntologies-nyc.ailab-452.workers.dev/register links to account creation. Once signed in, the Account dialog has a collapsed Registration section with the receipt this browser remembers or a link to register for the event.
+A map account is the only sign-up. It is the email-and-password login used to save and submit contributions, and it is how people register for the project. The separate event registration form has been removed; registrations already saved stay in the database.
 
 ## Who can sign up
 
-Both event registration and account creation accept an address at `cuny.edu` or a subdomain such as `gc.cuny.edu`. The registration and initial account-creation forms show an optional access-code field from the start. Other addresses need the shared guest access code from the organizers unless admission has already been remembered. A valid admission is remembered by the service for the unfinished account, but the code itself is not stored with the account. Password-creation and password-reset forms contain only password fields. Signing up never grants a reviewer, publisher or admin role.
+Account creation accepts an address at `cuny.edu` or a subdomain such as `gc.cuny.edu`. The initial account-creation form shows an optional access-code field from the start. Other addresses need the shared guest access code from the organizers unless admission has already been remembered. A valid admission is remembered by the service for the unfinished account, but the code itself is not stored with the account. Password-creation and password-reset forms contain only password fields. Signing up never grants a reviewer, publisher or admin role.
 
 ## Create a map account
 
-1. Open the map, choose **Sign in**, then choose **Don't have an account? Register here.** The registration page has a link to the same form.
+1. Open the map, choose **Sign in**, then choose **Don't have an account? Register here.**
 2. Enter your email address, add the guest code if needed, and choose **Send verification email**.
 3. Open the message from `ailab@gc.cuny.edu` and follow its link. It returns to the map with **Create your password**. The setup proof stays usable until you create the password and can be used once.
 4. Choose a password of 12 to 128 characters, enter it twice, and choose **Create password and sign in**. The remembered guest admission is checked by the service; the password form does not ask for the code again.

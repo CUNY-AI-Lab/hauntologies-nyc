@@ -53,10 +53,7 @@
 #accountActions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 #accountActions button { min-height: 44px; padding: 10px 12px; line-height: 22px; white-space: normal; }
 #accountRegistrationSection { margin: 0; }
-#accountRegistrationSection details { margin: 0 0 16px; padding: 0 0 8px; border-bottom: 1px solid var(--line); }
-#accountRegistrationSection summary { min-height: 44px; padding: 11px 0; font-size: 13px; line-height: 22px; cursor: pointer; list-style-position: inside; }
 #accountRegistrationSection h3 { margin: 0 0 8px; font-size: 14px; }
-#accountRegistration { margin: 8px 0; overflow-wrap: anywhere; }
 #accountContributions { margin: 0; }
 #accountContributions > li.account-list-message { padding: 0; border: 0; color: var(--muted); }
 #accountRegistrationSection > button { min-height:44px; padding:10px 12px; }

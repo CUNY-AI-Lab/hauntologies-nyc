@@ -14,7 +14,7 @@ const prepare=(sql,params=[])=>({bind(...values){return prepare(sql,values);},as
 const db={prepare,async batch(statements){native.exec('BEGIN');try{const results=[];for(const s of statements)results.push(await s.run());native.exec('COMMIT');return results;}catch(e){native.exec('ROLLBACK');throw e;}}};
 const service=createWorkflowService({store:createWorkflowStore(db),taskSeeds:{tasks:[]}});
 let verifiedActor='synthetic_actor_a',dropResponse=true;const requests=[];
-const worker=createDemoWorker({fetch:request=>service.handle(request)},undefined,async()=>verifiedActor);
+const worker=createDemoWorker({fetch:request=>service.handle(request)},async()=>verifiedActor);
 const context=vm.createContext({identityGeneration:1,privateActor:verifiedActor,apiRoot:'/api/contributions',window:{HauntologiesAccount:{snapshot:()=>({actor:verifiedActor}),canContribute:()=>true,invalidate(){throw Error('Unexpected invalidation');}}},AbortController,setTimeout,clearTimeout,
   clearPrivateView(){throw Error('Unexpected auth denial');},accessActions(){},byId(){},fetch:async(path,options)=>{
     requests.push({header:options.headers['X-Hauntologies-Actor'],body:JSON.parse(options.body)});

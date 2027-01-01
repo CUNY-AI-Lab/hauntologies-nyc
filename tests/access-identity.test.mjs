@@ -59,7 +59,7 @@ test('no missing required claim can fall back to an identity header', async () =
 test('gate replaces identity only on exact contribution paths and never grants other APIs', async () => {
   const { authenticate } = verifier();
   const seen = [];
-  const worker = createDemoWorker({ fetch: req => { seen.push(req); return new Response('private', { headers: { 'Cache-Control': 'public,max-age=86400' } }); } }, undefined, authenticate);
+  const worker = createDemoWorker({ fetch: req => { seen.push(req); return new Response('private', { headers: { 'Cache-Control': 'public,max-age=86400' } }); } }, authenticate);
   const jwt = await token();
   const response = await worker.fetch(request(jwt, undefined, { 'oai-authenticated-user-id': 'forged', 'oai-authenticated-user-email': 'fake', 'cf-access-authenticated-user-email': 'fake', 'x-authenticated-user-id': 'fake' }), config, {});
   assert.equal(response.status, 200);
@@ -72,7 +72,7 @@ test('gate replaces identity only on exact contribution paths and never grants o
 
 test('disabled gate cannot be opened by valid JWT or spoofed headers', async () => {
   const { authenticate, calls } = verifier();
-  const worker = createDemoWorker({ fetch: () => { throw Error('must stay closed'); } }, undefined, authenticate);
+  const worker = createDemoWorker({ fetch: () => { throw Error('must stay closed'); } }, authenticate);
   assert.equal((await worker.fetch(request(await token(), undefined, { 'oai-authenticated-user-id': 'forged' }), {}, {})).status, 401);
   assert.deepEqual(calls, []);
 });
@@ -95,7 +95,7 @@ test('public access status exposes only readiness and a fixed same-origin path',
 
 test('sign-in and session routes require verified identity and cannot redirect externally', async () => {
   const {authenticate}=verifier();
-  const worker=createDemoWorker({fetch:()=>{throw Error('No application route expected');}},undefined,authenticate);
+  const worker=createDemoWorker({fetch:()=>{throw Error('No application route expected');}},authenticate);
   for(const path of ['/api/contributions/sign-in','/api/contributions/session'])assert.equal((await worker.fetch(request(null,path),config,{})).status,401);
   const jwt=await token(),response=await worker.fetch(request(jwt,'/api/contributions/sign-in?returnTo=https://untrusted.example'),config,{});
   assert.equal(response.status,303);assert.equal(response.headers.get('location'),'/');assert.equal(response.headers.get('cache-control'),'no-store');

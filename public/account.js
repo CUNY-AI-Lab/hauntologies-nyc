@@ -2,7 +2,7 @@
 (() => {
   const byId = id => document.getElementById(id), dialog = byId('accountDialog'), trigger = byId('accountButton');
   if (!dialog || !trigger) return;
-  const status = byId('accountStatus'), actions = byId('accountActions'), list = byId('accountContributions'), registration = byId('accountRegistration');
+  const status = byId('accountStatus'), actions = byId('accountActions'), list = byId('accountContributions');
   const formHost = document.createElement('div'); formHost.id = 'accountFormHost'; status.after(formHost);
   const returnKey='hauntologies-return-edit';
   if(new URLSearchParams(location.search).get('edit')==='1'){try{sessionStorage.setItem(returnKey,'true');}catch{}const url=new URL(location.href);url.searchParams.delete('edit');history.replaceState(null,'',url.pathname+url.search+url.hash);}
@@ -30,8 +30,6 @@
     // Published edits is for signed-in contributors; it closes before hiding so it can't reopen stale.
     const feed = byId('publishedEditsFeed'), signedIn = Boolean(value && !value.password_required);
     if (feed) { if (!signedIn) feed.open = false; feed.hidden = !signedIn; }
-    const saved = window.HauntologiesRegistration?.receipt(); registration.textContent = saved ? 'Receipt: ' + saved.receipt_id : 'Event registration is available below.';
-    byId('accountEventLink').hidden = !!saved;
   }
   function button(label, action) { const result = node('button', label); result.type = 'button'; result.className = 'outline'; result.addEventListener('click', action); actions.append(result); return result; }
   function listMessage(text) { const row = node('li', text); row.className = 'account-list-message'; list.replaceChildren(row); }
@@ -56,7 +54,7 @@
       }
     }
     const admission = mode === 'register' ? window.HauntologiesAdmission?.attach({ form, email, anchor: email?.parentElement }) : null;
-    if (mode === 'register') form.append(node('p', 'Verify your email, then choose a password for Hauntologies. Your verification link stays usable until you create your password and can be used once. Event registration is separate.'));
+    if (mode === 'register') form.append(node('p', 'Verify your email, then choose a password for Hauntologies. Your verification link stays usable until you create your password and can be used once.'));
     const submit = node('button', mode === 'sign-in' ? 'Sign in' : mode === 'register' ? 'Send verification email' : mode === 'request-reset' ? 'Send reset email' : mode === 'reset' ? 'Save new password' : 'Create password and sign in'); submit.type = 'submit'; submit.className = 'primary'; form.append(submit); formHost.append(form);
     form.addEventListener('submit', async event => {
       event.preventDefault(); if (busy) return;
@@ -76,7 +74,7 @@
           renderForm('sign-in', operation === 'register' ? 'Check your email for a verification link. If you already have an account, sign in or reset your password.' : 'If this address has an account, a reset link will arrive by email.');
         } else if (operation === 'reset') { challenge = null; identity(null); renderForm('sign-in', 'Password updated. Sign in with your new password.'); }
         else { challenge = null; checks++; sessionCheck=null; await reconcile(); }
-      } catch (error) { if (error.code === 'registration_restricted') admission?.reject(); status.textContent = error.name === 'AbortError' ? 'The request took too long. Check your email or try signing in before retrying.' : error.code === 'invalid_token' && operation === 'verify' ? 'This verification link has already been used or is invalid. Request a new link.' : error.code === 'registration_restricted' && !email ? 'Complete guest registration first, then reopen your verification email.' : error.message; }
+      } catch (error) { if (error.code === 'registration_restricted') admission?.reject(); status.textContent = error.name === 'AbortError' ? 'The request took too long. Check your email or try signing in before retrying.' : error.code === 'invalid_token' && operation === 'verify' ? 'This verification link has already been used or is invalid. Request a new link.' : error.code === 'registration_restricted' && !email ? 'Request a new verification email with the guest code, then open the new link.' : error.message; }
       finally { busy = false; submit.disabled = false; reconcilePaused(); }
     });
     if (mode === 'sign-in') { button('Reset password', () => renderForm('request-reset')); button("Don't have an account? Register here.", () => renderForm('register')); }
@@ -161,6 +159,5 @@
   window.addEventListener('focus', () => { if (document.visibilityState==='visible'&&!busy&&(!dialog.open||pausedSession())) reconcile(); });
   window.addEventListener('pageshow', event => { if ((!busy && !dialog.open) || event.persisted) reconcile(); });
   window.addEventListener('pagehide', () => { window.HauntologiesAccount?.suspend(); generation++; challenge = null; formHost.replaceChildren(); list.replaceChildren(); });
-  window.addEventListener('registration-confirmed', () => identity(session));
   reconcile().then(readChallenge);
 })();

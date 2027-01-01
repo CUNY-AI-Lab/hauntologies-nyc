@@ -8,7 +8,7 @@ import { contributorCredits, contributorRoster, publishedEdits, publishedRecordP
 const privateJson = (value, status = 200) => Response.json(value, { status, headers: {
   'Cache-Control':'no-store', 'X-Content-Type-Options':'nosniff', 'Referrer-Policy':'no-referrer'
 } });
-export function createDemoWorker(handler, registration, authenticate = authenticateAccess) {
+export function createDemoWorker(handler, authenticate = authenticateAccess) {
   return {
     async fetch(request, env, ctx) {
       const rawPath = new URL(request.url).pathname;
@@ -88,9 +88,6 @@ export function createDemoWorker(handler, registration, authenticate = authentic
         return privateJson({error:'sign_in_required'},401);
       }
       if(path==='/data/source-inventory.json')return new Response('Not found',{status:404,headers:{'Cache-Control':'no-store'}});
-      // Only event registration has a public write endpoint. Review and map
-      // contribution APIs keep their existing authentication boundary.
-      if(path==='/api/register'&&registration)return registration(request,env);
       // Only exact contribution routes can use verified identity. Encoded,
       // repeated, case-folded and bare API paths stay closed.
       if (rawPath === path && /^\/api\/contributions\/[a-z][a-z0-9-]*$/.test(rawPath)) {
